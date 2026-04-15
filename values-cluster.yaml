@@ -1,0 +1,165 @@
+# values-cluster.yaml
+# Install/upgrade into namespace: rook-ceph-cluster
+#
+# If "helm upgrade" fails with conflicts (healthCheck.*, storage.nodes), the Rook operator
+# owns those fields. Either:
+#   helm upgrade ... -f values-cluster.yaml --force
+# or apply the MGR probe fix with kubectl and leave CephCluster to the operator.
+
+operatorNamespace: rook-ceph
+clusterNamespace: rook-ceph-cluster
+
+# Ceph Squid (required by Rook v1.19.x)
+cephImage:
+  repository: quay.io/ceph/ceph
+  tag: v19.2.3
+
+# Keep minimal: no CephFS objects
+cephFileSystems: []
+
+cephClusterSpec:
+  dataDirHostPath: /var/lib/rook
+
+  mon:
+    count: 3
+    allowMultiplePerNode: false
+
+  mgr:
+    count: 2
+    allowMultiplePerNode: false
+
+  dashboard:
+    enabled: true
+    ssl: true
+
+# ----------------------------
+# DASHBOARD INGRESS
+# ----------------------------
+ingress:
+  dashboard:
+    ingressClassName: nginx
+    annotations:
+      nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"
+      nginx.ingress.kubernetes.io/proxy-ssl-verify: "off"
+    host:
+      name: rook.octo-test05
+      path: "/"
+      pathType: Prefix
+
+  storage:
+    useAllNodes: false
+    useAllDevices: false
+    nodes:
+      - name: "octo-test05-02"
+        devices:
+          - name: "sdb"
+      - name: "octo-test05-03"
+        devices:
+          - name: "sdb"
+      - name: "octo-test05-04"
+        devices:
+          - name: "sdb"
+
+  placement:
+    mon:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: kubernetes.io/hostname
+                  operator: In
+                  values:
+                    - octo-test05-02
+                    - octo-test05-03
+                    - octo-test05-04
+    mgr:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: kubernetes.io/hostname
+                  operator: In
+                  values:
+                    - octo-test05-02
+                    - octo-test05-03
+                    - octo-test05-04
+
+  # Do NOT set healthCheck here – operator owns it; Helm apply would conflict.
+  # To disable MGR liveness/startup probe (stops "No such file or directory" restarts), run once:
+  #   kubectl -n rook-ceph-cluster patch cephcluster rook-ceph-cluster --type=merge -p '{"spec":{"healthCheck":{"livenessProbe":{"mgr":{"disabled":true}}}}}'
+
+  # Tuned for 3 worker nodes (octo-test05-01 = control-plane, excluded)
+  resources:
+    mon:
+      requests:
+        cpu: "250m"
+        memory: "512Mi"
+    mgr:
+      requests:
+        cpu: "300m"
+        memory: "512Mi"
+    osd:
+      requests:
+        cpu: "750m"
+        memory: "3Gi"
+
+# ----------------------------
+# RBD BLOCK STORAGE + StorageClass
+# ----------------------------
+cephBlockPools:
+  - name: replicapool
+    spec:
+      failureDomain: host
+      replicated:
+        size: 3
+    storageClass:
+      enabled: true
+      name: rook-ceph-block
+      isDefault: true
+      reclaimPolicy: Delete
+      allowVolumeExpansion: true
+      volumeBindingMode: Immediate
+      parameters:
+        clusterID: rook-ceph-cluster
+        pool: replicapool
+        imageFormat: "2"
+        imageFeatures: layering
+
+        # CSI secrets live where the CSI pods run (rook-ceph)
+        # NOTE: these names MUST exist in rook-ceph, otherwise PVCs will fail.
+        csi.storage.k8s.io/provisioner-secret-name: rook-csi-rbd-provisioner
+        csi.storage.k8s.io/provisioner-secret-namespace: rook-ceph-cluster
+        csi.storage.k8s.io/controller-expand-secret-name: rook-csi-rbd-provisioner
+        csi.storage.k8s.io/controller-expand-secret-namespace: rook-ceph-cluster
+        csi.storage.k8s.io/node-stage-secret-name: rook-csi-rbd-node
+        csi.storage.k8s.io/node-stage-secret-namespace: rook-ceph-cluster
+
+# ----------------------------
+# S3 OBJECT STORAGE (RGW)
+# ----------------------------
+cephObjectStores:
+  - name: s3-store
+    spec:
+      metadataPool:
+        replicated:
+          size: 3
+      dataPool:
+        replicated:
+          size: 3
+      gateway:
+        instances: 2
+        port: 80
+        resources:
+          requests:
+            cpu: "300m"
+            memory: "768Mi"
+
+    # Some chart versions require this field to exist (nil-pointer otherwise)
+    storageClass:
+      enabled: false
+
+cephObjectStoreUsers:
+  - name: s3-user
+    spec:
+      store: s3-store
+      displayName: "s3-user"

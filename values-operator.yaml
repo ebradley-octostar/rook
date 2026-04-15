@@ -1,0 +1,30 @@
+# values-operator.yaml
+# Install/upgrade into namespace: rook-ceph
+
+# Give Ceph CLI (rbd, radosgw-admin, etc.) more time; default 15s is too low for pool/object-store setup.
+cephCommandsTimeoutSeconds: "120"
+
+crds:
+  enabled: true
+
+# CRITICAL for split-namespace installs:
+# Ensure the operator watches the cluster namespace (or all namespaces).
+# Empty string = watch all namespaces.
+watchNamespace: ""
+
+# CSI drivers
+csi:
+  enableRbdDriver: true
+  enableCephfsDriver: false   # keep false since you don't need CephFS
+  enableNFSDriver: false
+  enableVolumeSnapshotClass: true
+
+# Discover OSD devices
+discover:
+  enabled: true
+
+# Optional: light operator resource requests
+resources:
+  requests:
+    cpu: "200m"
+    memory: "256Mi"
